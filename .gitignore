@@ -1,0 +1,19 @@
+# Python
+backend/.venv/
+backend/build/
+backend/dist/
+backend/*.spec
+__pycache__/
+.pytest_cache/
+
+# Node / Tauri
+desktop/node_modules/
+desktop/dist/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+
+# Never commit client data or e.firmas
+*.cer
+*.key
+*.db
+.env

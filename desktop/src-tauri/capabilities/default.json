@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Capability for the main window. Files are opened by the local backend, not the webview.",
+  "windows": ["main"],
+  "permissions": ["core:default", "opener:default"]
+}

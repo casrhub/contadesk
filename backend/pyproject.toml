@@ -1,0 +1,25 @@
+[project]
+name = "cfdi-backend"
+version = "0.1.0"
+description = "Contadesk backend: modular automation for an accounting firm (R1: CFDI sync)"
+requires-python = ">=3.12"
+dependencies = [
+    "cryptography>=50.0.2",
+    "fastapi>=0.165.0",
+    "keyring>=25.7.0",
+    "openpyxl>=3.1.5",
+    "platformdirs>=4.14.7",
+    "python-multipart>=0.0.34",
+    "satcfdi>=26.10.1",
+    "sqlmodel>=0.0.50",
+    "uvicorn[standard]>=0.54.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28.1",
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
