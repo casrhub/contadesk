@@ -9,13 +9,16 @@ SAT flow: request (solicitud) -> verify (verificación, poll until ready) -> dow
 from __future__ import annotations
 
 import base64
+import calendar
 import io
 import random
+import re
 import uuid as uuidlib
 import zipfile
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import StrEnum
+from contextlib import contextmanager
 from typing import Protocol
 
 from satcfdi.models import Signer
@@ -57,9 +60,19 @@ class StatusResult:
 
 
 class SatSession(Protocol):
+    def authenticate(self) -> None:
+        """Log in to SAT with the e.firma. Raises SatError if SAT does not accept it."""
+        ...
+
     def request(self, direction: Direction, kind: JobKind, start: datetime, end: datetime) -> RequestResult: ...
     def status(self, request_id: str) -> StatusResult: ...
     def download(self, package_id: str) -> bytes: ...
+
+
+class CfdiState(StrEnum):
+    VIGENTE = "vigente"
+    CANCELADO = "cancelado"
+    NO_ENCONTRADO = "no_encontrado"  # new CFDIs can take up to 72h to appear in the SAT service
 
 
 class SatGateway(Protocol):
@@ -67,17 +80,91 @@ class SatGateway(Protocol):
 
     def session(self, rfc: str, name: str, signer: Signer | None) -> SatSession: ...
 
+    def check_status(self, uuid: str, emisor_rfc: str, receptor_rfc: str, total: str) -> CfdiState:
+        """Current status from SAT's public CFDI verification service (no e.firma needed)."""
+        ...
+
 
 # ---------------------------------------------------------------- real SAT
+
+# CodEstatus values SAT returns when it refuses a request, explained for the accountant.
+SAT_REJECTIONS = {
+    "300": "el SAT no reconoce al usuario de la e.firma",
+    "301": "el SAT recibió una solicitud mal formada",
+    "302": "el SAT rechazó el sello de la solicitud",
+    "303": "la e.firma no corresponde al RFC del cliente",
+    "304": "la e.firma está revocada o caducada",
+    "305": "la e.firma no es válida",
+    "5002": "se agotaron las solicitudes de por vida para este periodo; use Importar XML/ZIP",
+    "5003": "el periodo supera el máximo de CFDI que el SAT entrega por solicitud",
+    "5005": "ya hay una solicitud igual en proceso en el SAT",
+}
+
+
+# (connect, read) seconds for every SAT call. satcfdi calls requests without a timeout, which waits
+# forever: a connection dropped while the computer slept froze all downloads until a restart.
+SAT_TIMEOUT = (20, 120)
+
+
+def _sat_client(signer: Signer | None = None):
+    """satcfdi's SAT client, with a timeout on every HTTP call."""
+    import requests
+    from lxml import etree
+    from satcfdi.exceptions import ResponseError
+    from satcfdi.pacs import sat as sat_module
+
+    class TimeoutSAT(sat_module.SAT):
+        # Same as satcfdi's SAT._request (26.10.1), plus the timeout.
+        def _request(self, soap_url, data, soap_action, needs_token_fn, verify=True):
+            response = requests.post(
+                url=soap_url, data=data, verify=verify, timeout=SAT_TIMEOUT,
+                headers=self._get_headers(soap_action, needs_token_fn=needs_token_fn),
+            )
+            if not response.ok:
+                raise ResponseError(response)
+            return etree.fromstring(response.content, parser=sat_module.parser)
+
+    return TimeoutSAT(signer=signer)
+
+
+class SatError(Exception):
+    """SAT answered with an error. The message is readable by the accountant."""
+
+
+def explain_rejection(code: str | None, message: str | None) -> str:
+    reason = SAT_REJECTIONS.get(code or "")
+    detail = f"{reason} ({code}: {message})" if reason else f"{code}: {message}"
+    return f"SAT rechazó la solicitud: {detail}"
+
+
+@contextmanager
+def _sat_errors():
+    """Turn satcfdi's HTTP errors into SatError carrying SAT's own SOAP fault text."""
+    from satcfdi.exceptions import ResponseError
+
+    try:
+        yield
+    except ResponseError as e:
+        response = e.response
+        fault = re.search(r"<(?:\w+:)?faultstring[^>]*>(.*?)</", response.text or "", re.S)
+        text = fault.group(1).strip() if fault else (response.text or "")[:200].strip()
+        raise SatError(f"SAT respondió HTTP {response.status_code}: {text or response.reason}") from e
+
 
 
 class SatcfdiSession:
     def __init__(self, signer: Signer):
-        from satcfdi.pacs.sat import SAT
+        self._sat = _sat_client(signer)  # caches the auth token internally
 
-        self._sat = SAT(signer=signer)  # caches the auth token internally
+    def authenticate(self) -> None:
+        with _sat_errors():
+            self._sat._get_token_comprobante()
 
     def request(self, direction, kind, start, end) -> RequestResult:
+        with _sat_errors():
+            return self._request(direction, kind, start, end)
+
+    def _request(self, direction, kind, start, end) -> RequestResult:
         from satcfdi.pacs.sat import EstadoComprobante, TipoDescargaMasivaTerceros
 
         kwargs = {
@@ -97,7 +184,8 @@ class SatcfdiSession:
         return RequestResult(r.get("IdSolicitud") or None, r.get("CodEstatus"), r.get("Mensaje"))
 
     def status(self, request_id) -> StatusResult:
-        r = self._sat.recover_comprobante_status(request_id)
+        with _sat_errors():
+            r = self._sat.recover_comprobante_status(request_id)
         return StatusResult(
             state=_STATE_BY_CODE.get(r["EstadoSolicitud"], SatState.ERROR),
             packages=r.get("IdsPaquetes") or [],
@@ -107,14 +195,32 @@ class SatcfdiSession:
         )
 
     def download(self, package_id) -> bytes:
-        header, paquete = self._sat.recover_comprobante_download(package_id)
+        with _sat_errors():
+            header, paquete = self._sat.recover_comprobante_download(package_id)
         if not paquete:
             raise RuntimeError(f"SAT no entregó el paquete {package_id}: {header.get('Mensaje')}")
         return base64.b64decode(paquete)
 
 
+_SAT_ESTADO = {"Vigente": CfdiState.VIGENTE, "Cancelado": CfdiState.CANCELADO, "No Encontrado": CfdiState.NO_ENCONTRADO}
+
+
 class SatcfdiGateway:
     requires_efirma = True
+
+    def __init__(self):
+        self._public = _sat_client()  # the verification service is public: no signer
+
+    def check_status(self, uuid, emisor_rfc, receptor_rfc, total) -> CfdiState:
+        # satcfdi only reads these keys; a plain dict avoids re-parsing the XML.
+        cfdi = {"Emisor": {"Rfc": emisor_rfc}, "Receptor": {"Rfc": receptor_rfc}, "Total": total,
+                "Complemento": {"TimbreFiscalDigital": {"UUID": uuid}}}
+        with _sat_errors():
+            r = self._public.status(cfdi)
+        estado = (r.get("Estado") or "").strip()
+        if estado not in _SAT_ESTADO:
+            raise RuntimeError(f"Respuesta inesperada del SAT al verificar {uuid}: {r}")
+        return _SAT_ESTADO[estado]
 
     def session(self, rfc: str, name: str, signer: Signer | None) -> SatSession:
         if signer is None:
@@ -175,6 +281,11 @@ class FakeSatGateway:
 
     requires_efirma = False
     poll_delays: list[int] = field(default_factory=lambda: [2, 3])  # demo mode: seconds, not minutes
+    cancelled: set[str] = field(default_factory=set)  # UUIDs "cancelled at SAT" after download (demo)
+    recheck_after: timedelta = timedelta(seconds=30)  # demo: re-verify quickly so cancellations show live
+
+    def check_status(self, uuid, emisor_rfc, receptor_rfc, total) -> CfdiState:
+        return CfdiState.CANCELADO if uuid.upper() in self.cancelled else CfdiState.VIGENTE
 
     def session(self, rfc: str, name: str, signer: Signer | None) -> SatSession:
         return _FakeSession(self, rfc, name)
@@ -188,7 +299,7 @@ class FakeSatGateway:
             emisor, receptor = (me, other) if req.direction == Direction.EMITIDOS else (other, me)
             fecha = req.start + timedelta(days=rng.randrange(days), hours=rng.randrange(8, 19))
             uid = str(uuidlib.UUID(int=rng.getrandbits(128), version=4)).upper()
-            cancelled = rng.random() < 0.08
+            cancelled = rng.random() < 0.08 or uid in self.cancelled
             yield emisor, receptor, fecha, round(rng.uniform(500, 60000), 2), uid, rng.choice(["PUE", "PUE", "PPD"]), cancelled
 
 
@@ -196,9 +307,16 @@ class _FakeSession:
     def __init__(self, gw: FakeSatGateway, rfc: str, name: str):
         self.gw, self.rfc, self.name = gw, rfc, name
 
+    def authenticate(self) -> None:
+        pass
+
     def request(self, direction, kind, start, end) -> RequestResult:
+        # The engine nudges dates by seconds to avoid SAT duplicate limits and stops the current month at
+        # "now"; the demo data is generated per calendar month so repeated downloads match.
+        month = datetime(end.year, end.month, 1)
+        month_end = datetime(end.year, end.month, calendar.monthrange(end.year, end.month)[1], 23, 59, 59)
         rid = str(uuidlib.uuid4())
-        self.gw.requests[rid] = _FakeRequest(direction, kind, start, end)
+        self.gw.requests[rid] = _FakeRequest(direction, kind, month, month_end)
         self.gw.rfcs[rid] = self.rfc
         return RequestResult(rid, COD_ACCEPTED, "Solicitud Aceptada")
 

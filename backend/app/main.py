@@ -8,7 +8,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.config import Settings, load_settings
+from app.config import Settings, claim_data_dir, load_settings
 from app.context import AppContext
 from app.core import clients
 from app.core.desktop import open_path
@@ -27,6 +27,7 @@ ALLOWED_ORIGINS = ["http://localhost:1420", "http://127.0.0.1:1420", "tauri://lo
 
 def create_app(settings: Settings | None = None, gateway: SatGateway | None = None) -> FastAPI:
     settings = settings or load_settings()
+    claim_data_dir(settings)
     engine = make_engine(settings.db_path)
     init_db(engine)
     if gateway is None:

@@ -8,6 +8,18 @@ export default function Clients({ onOpenClient }: { onOpenClient: (id: number) =
   const clients = useData(api.clients, []);
   const [adding, setAdding] = useState(false);
   const [efirmaFor, setEfirmaFor] = useState<Client | null>(null);
+  const [testing, setTesting] = useState<number | null>(null);
+  const [test, setTest] = useState<{ ok: boolean; message: string } | null>(null);
+
+  const testEfirma = (c: Client) => {
+    setTesting(c.id);
+    setTest(null);
+    api
+      .testEfirma(c.id)
+      .then(setTest)
+      .catch((e: Error) => setTest({ ok: false, message: e.message }))
+      .finally(() => setTesting(null));
+  };
 
   return (
     <section>
@@ -21,6 +33,7 @@ export default function Clients({ onOpenClient }: { onOpenClient: (id: number) =
         </div>
       </header>
       <ErrorBox error={clients.error} />
+      {test && <div className={test.ok ? "notice" : "error-box"}>{test.message}</div>}
 
       {clients.data?.length === 0 ? (
         <div className="empty">Agrega tu primer cliente con su RFC y razón social; después carga su e.firma.</div>
@@ -39,6 +52,11 @@ export default function Clients({ onOpenClient }: { onOpenClient: (id: number) =
                 <td className="muted">{fmtDate(c.efirma_valid_to)}</td>
                 <td className="row-actions">
                   <button onClick={() => setEfirmaFor(c)}>{c.efirma_status === "sin_efirma" ? "Cargar e.firma" : "Actualizar e.firma"}</button>
+                  {c.efirma_status !== "sin_efirma" && (
+                    <button disabled={testing !== null} onClick={() => testEfirma(c)}>
+                      {testing === c.id ? "Conectando…" : "Probar con el SAT"}
+                    </button>
+                  )}
                   <button onClick={() => onOpenClient(c.id)}>Ver CFDIs</button>
                   <button onClick={() => api.openFolder(c.id).catch((e: Error) => alert(e.message))}>Carpeta</button>
                 </td>

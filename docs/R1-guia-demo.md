@@ -14,6 +14,8 @@ Guía para la demostración y las pruebas con el despacho.
 - **Aviso de vencimiento.** Marca las e.firmas *por vencer* (30 días antes) y *vencidas*.
 - **No se pierde el trabajo.** Si el SAT falla, se reintenta solo. Si se cierra la app, la descarga continúa al volver a abrirla.
 - **Vigentes y cancelados.** Además de los XML, consulta el estatus de cada CFDI y marca los cancelados.
+- **Avisa cuando se cancela una factura después de descargarla.** Un proveedor o cliente puede cancelar una factura semanas o meses después. Contadesk vuelve a verificar con el SAT, cada semana, las facturas que todavía pueden cancelarse. Si alguna se canceló, lo avisa en el Resumen hasta que alguien la marque como revisada.
+- **Verificar estatus en cualquier momento.** En CFDIs, el botón *Verificar estatus* consulta al SAT todas las facturas del mes, por ejemplo antes de cerrar un periodo.
 - **Detecta faltantes.** Señala los CFDI vigentes que el SAT reporta pero cuyo XML no se ha descargado.
 - **Carpetas ordenadas:** `RFC / año / mes / emitidos | recibidos / UUID.xml`.
 - **Sin duplicados.** Descargar el mismo mes dos veces no repite CFDI.
@@ -26,6 +28,27 @@ Guía para la demostración y las pruebas con el despacho.
 - **Soporte.** Muestra la versión y las carpetas de datos y de registros, para enviarlas si algo falla.
 
 > **Modo demostración:** los datos son de prueba y no se conecta al SAT real. Cualquier cliente puede "descargar" sin e.firma. El aviso aparece en la esquina inferior izquierda.
+
+## Demo con e.firma real
+
+**Antes de la demo (de preferencia un día antes):**
+
+1. Inicia el servicio en modo real: `cd backend && CFDI_SAT_MODE=real uv run python -m app`. Después abre la app: `cd desktop && npm run tauri dev`. En *Soporte*, "Modo SAT" debe decir **SAT real**.
+2. En *Clientes*, da de alta el RFC exacto de la e.firma y carga el .cer, el .key y la contraseña.
+3. Presiona **Probar con el SAT**. Debe decir "El SAT aceptó la e.firma". Si no, el mensaje explica la causa: revocada, caducada, de otro RFC…
+4. Descarga el mes anterior y espera a que termine. El SAT suele tardar minutos, pero a veces tarda horas. Así llegas a la demo con datos listos.
+
+**Durante la demo:**
+
+- Muestra los datos ya descargados: Resumen, CFDIs, Excel y carpetas.
+- Lanza una descarga en vivo de otro mes para mostrar el seguimiento en *Descargas SAT*. Si el SAT tarda, deja que siga sola: aunque se cierre la app, continúa al volver a abrirla.
+
+**Cosas a tener en cuenta:**
+
+- No se pierde nada en el despacho: los XML que ya existen no se duplican.
+- Cada descarga es una solicitud oficial ante el SAT. Hay límites por periodo, así que conviene no repetir el mismo mes muchas veces.
+- *Simular una cancelación* solo existe en modo demostración. Con datos reales, usa *Verificar estatus*.
+- Los datos reales y los de demostración se guardan en carpetas separadas y nunca se mezclan.
 
 ## Casos de prueba
 
@@ -50,8 +73,12 @@ Marca cada caso al terminarlo y anota lo que no salga como se espera.
 | 15 | Otro mes | Cambiar el mes en el selector y descargar. | Los datos de cada mes se muestran por separado. |
 | 16 | Cerrar a la mitad | Iniciar una descarga y cerrar la app de inmediato. Volver a abrirla. | Las descargas continúan y terminan sin intervención. |
 | 17 | e.firma incorrecta | *Clientes → Cargar e.firma* con archivos de otro RFC o con una contraseña equivocada. | Mensaje claro del problema; la e.firma no se guarda. |
+| 17b | Probar e.firma (modo real) | *Clientes → Probar con el SAT* en un cliente con e.firma. | "El SAT aceptó la e.firma de [RFC]". Con una e.firma revocada o caducada, el mensaje del SAT explica por qué. |
 | 18 | Servicio detenido | Con la app abierta, detener el servicio local (solo en desarrollo). | El indicador cambia a "Servicio local desconectado". Al reabrir la app aparece "No se pudo iniciar el servicio local" con el botón *Reintentar*. |
-| 19 | Soporte | Abrir *Soporte → Abrir carpeta de registros*. | Se abre la carpeta con `contadesk.log`. |
+| 19a | Cancelación posterior (aviso automático) | *Soporte → Simular una cancelación*. Volver al *Resumen del mes* y esperar uno o dos minutos. | Aparece el aviso "1 factura se canceló desde tu última revisión" con el cliente, la contraparte y el total. |
+| 19b | Verificar estatus | Repetir *Simular una cancelación*. Ir a *CFDIs* (mismo cliente y mes) y presionar *Verificar estatus*. | Las facturas muestran "verificando" y en segundos se actualizan. La factura simulada queda "cancelado" y aparece en el aviso del Resumen. |
+| 19c | Marcar como revisadas | En el aviso del Resumen, presionar *Marcar como revisadas*. | El aviso desaparece. Las facturas siguen como canceladas en CFDIs. |
+| 20 | Soporte | Abrir *Soporte → Abrir carpeta de registros*. | Se abre la carpeta con `contadesk.log`. |
 
 ## Preguntas para el despacho después de la demo
 

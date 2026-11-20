@@ -6,6 +6,24 @@ export default function Jobs() {
   const [activeOnly, setActiveOnly] = useState(false);
   const jobs = useData(() => api.jobs(activeOnly), [activeOnly], 3000);
 
+  const [checking, setChecking] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const waiting = jobs.data?.filter((j) => j.status === "solicitado").length ?? 0;
+
+  const checkNow = async () => {
+    setChecking(true);
+    setNote(null);
+    try {
+      const r = await api.checkJobsNow();
+      setNote(r.checked ? `Consultando al SAT ${r.checked} solicitud(es)…` : "Ya se está consultando al SAT.");
+      setTimeout(jobs.reload, 2500);
+    } catch (e) {
+      setNote((e as Error).message);
+    } finally {
+      setChecking(false);
+    }
+  };
+
   const retry = async (id: number) => {
     await api.retryJob(id);
     jobs.reload();
@@ -19,10 +37,16 @@ export default function Jobs() {
           <p className="sub">Cada cliente genera 4 solicitudes por mes: XML y estatus (metadata), emitidos y recibidos. Los fallos del SAT se reintentan solos.</p>
         </div>
         <div className="actions">
+          {waiting > 0 && (
+            <button className="primary" disabled={checking} onClick={checkNow}>
+              {checking ? "Revisando…" : "Revisar ahora"}
+            </button>
+          )}
           <label className="check"><input type="checkbox" checked={activeOnly} onChange={(e) => setActiveOnly(e.target.checked)} /> Solo en proceso</label>
         </div>
       </header>
       <ErrorBox error={jobs.error} />
+      {note && <div className="notice">{note}</div>}
 
       {jobs.data?.length === 0 ? (
         <div className="empty">No hay descargas. Inícialas desde el Resumen del mes.</div>
@@ -36,7 +60,7 @@ export default function Jobs() {
               <tr key={j.id}>
                 <td>{j.client_nombre} <span className="mono muted">{j.client_rfc}</span></td>
                 <td className="mono">{j.periodo}</td>
-                <td>{j.direction === "emitidos" ? "Emitidos" : "Recibidos"} · {j.kind === "cfdi" ? "XML" : "Estatus"}</td>
+                <td>{j.direction === "emitidos" ? "Emitidos" : "Recibidos"}, {j.kind === "cfdi" ? "XML" : "estatus"}</td>
                 <td><JobBadge status={j.status} /></td>
                 <td className="num">{j.processed || ""}</td>
                 <td className="num">{j.new || ""}</td>

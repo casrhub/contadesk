@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from decimal import Decimal
 
@@ -13,13 +14,16 @@ from app.context import AppContext, get_ctx, get_session
 from app.core.desktop import open_path, reveal_path
 from app.core.models import Client
 from app.db import utcnow
-from app.modules.cfdi_sync.engine import month_range
+from app.modules.cfdi_sync.engine import PermanentJobError, SessionCache, month_range
 from app.modules.cfdi_sync.export import build_workbook
-from app.modules.cfdi_sync.models import ACTIVE_STATUSES, Cfdi, Direction, JobKind, JobStatus, SyncJob
+from app.modules.cfdi_sync.models import (
+    ACTIVE_STATUSES, Cfdi, CfdiStatusEvent, Direction, JobKind, JobStatus, StatusSource, SyncJob,
+)
 from app.modules.cfdi_sync.parser import CfdiParseError
 from app.modules.cfdi_sync.store import iter_zip, save_cfdi_xml
 
 router = APIRouter(tags=["cfdi"])
+log = logging.getLogger(__name__)
 
 MAX_UPLOAD = 200 * 1024 * 1024
 
@@ -103,6 +107,31 @@ def start_sync(req: SyncRequest, session: Session = Depends(get_session), ctx: A
     return SyncResponse(created=created, skipped=skipped)
 
 
+class EfirmaTest(BaseModel):
+    ok: bool
+    message: str
+
+
+@router.post("/clients/{client_id}/efirma/test", response_model=EfirmaTest)
+def test_efirma(client_id: int, session: Session = Depends(get_session), ctx: AppContext = Depends(get_ctx)):
+    """Log in to SAT's bulk-download service with the client's e.firma, without requesting anything."""
+    client = session.get(Client, client_id)
+    if client is None:
+        raise HTTPException(404, "Cliente no encontrado")
+    if not ctx.gateway.requires_efirma:
+        return EfirmaTest(ok=True, message="Modo demostración: no se conecta al SAT real.")
+    if not client.has_efirma:
+        raise HTTPException(409, "El cliente no tiene e.firma cargada")
+    try:
+        SessionCache(ctx.gateway, ctx.vault).get(client).authenticate()  # fresh session: a real login
+    except PermanentJobError as e:
+        return EfirmaTest(ok=False, message=str(e))
+    except Exception as e:
+        log.warning("e.firma test failed for %s: %s", client.rfc, e)
+        return EfirmaTest(ok=False, message=f"El SAT no aceptó la e.firma de {client.rfc}. {e}")
+    return EfirmaTest(ok=True, message=f"El SAT aceptó la e.firma de {client.rfc}. Ya se puede descargar.")
+
+
 @router.get("/sync/jobs", response_model=list[JobRead])
 def list_jobs(
     client_id: int | None = None,
@@ -116,6 +145,22 @@ def list_jobs(
     if active_only:
         q = q.where(col(SyncJob.status).in_(ACTIVE_STATUSES))
     return [_job_read(j, c) for j, c in session.exec(q)]
+
+
+class CheckNow(BaseModel):
+    checked: int
+
+
+@router.post("/sync/jobs/check-now", response_model=CheckNow)
+def check_now(session: Session = Depends(get_session), ctx: AppContext = Depends(get_ctx)):
+    """Ask SAT right away about every request it is still preparing, instead of waiting for the next check."""
+    jobs = session.exec(select(SyncJob).where(SyncJob.status == JobStatus.SOLICITADO, SyncJob.next_run_at > utcnow())).all()
+    for job in jobs:
+        job.next_run_at = utcnow()
+    session.commit()
+    if ctx.worker is not None:
+        ctx.worker.wake()
+    return CheckNow(checked=len(jobs))
 
 
 @router.post("/sync/jobs/{job_id}/retry", response_model=JobRead)
@@ -163,6 +208,8 @@ class CfdiRead(BaseModel):
     isr_retenido: Decimal | None
     total: Decimal | None
     estatus: str
+    status_checked_at: datetime | None
+    status_check_due: bool
     has_xml: bool
 
 
@@ -315,6 +362,101 @@ def reveal_xml(cfdi_id: int, session: Session = Depends(get_session), ctx: AppCo
 def download_xml(cfdi_id: int, session: Session = Depends(get_session), ctx: AppContext = Depends(get_ctx)):
     cfdi, path = _xml_file(session, ctx, cfdi_id)
     return FileResponse(path, media_type="application/xml", filename=f"{cfdi.uuid}.xml")
+
+
+# ------------------------------------------------------------------ status verification
+
+
+class VerifyResult(BaseModel):
+    queued: int
+
+
+@router.post("/cfdis/verify", response_model=VerifyResult)
+def verify_status(
+    client_id: int, year: int, month: int = Query(ge=1, le=12),
+    session: Session = Depends(get_session), ctx: AppContext = Depends(get_ctx),
+):
+    """Queue every non-cancelled CFDI of the month for an immediate check against SAT."""
+    q = _period_filter(select(Cfdi).where(Cfdi.client_id == client_id, Cfdi.estatus != "cancelado"), year, month)
+    rows = session.exec(q).all()
+    for c in rows:
+        c.status_check_due = True
+    session.commit()
+    if ctx.worker is not None:
+        ctx.worker.wake()
+    return VerifyResult(queued=len(rows))
+
+
+class CancellationAlert(BaseModel):
+    id: int
+    cfdi_id: int
+    client_id: int
+    client_rfc: str
+    client_nombre: str
+    uuid: str
+    direction: Direction
+    fecha: datetime
+    contraparte_rfc: str
+    contraparte_nombre: str | None
+    total: Decimal | None
+    source: StatusSource
+    detected_at: datetime
+
+
+@router.get("/alerts/cancellations", response_model=list[CancellationAlert])
+def cancellation_alerts(session: Session = Depends(get_session)):
+    """CFDIs that became cancelled after Contadesk had them as vigente, not yet reviewed."""
+    rows = session.exec(
+        select(CfdiStatusEvent, Cfdi, Client)
+        .join(Cfdi, Cfdi.id == CfdiStatusEvent.cfdi_id)
+        .join(Client, Client.id == CfdiStatusEvent.client_id)
+        .where(CfdiStatusEvent.new_status == "cancelado", col(CfdiStatusEvent.acknowledged_at).is_(None))
+        .order_by(col(CfdiStatusEvent.detected_at).desc())
+    ).all()
+    out = []
+    for ev, c, client in rows:
+        emitido = c.direction == Direction.EMITIDOS
+        out.append(CancellationAlert(
+            id=ev.id, cfdi_id=c.id, client_id=client.id, client_rfc=client.rfc, client_nombre=client.nombre,
+            uuid=c.uuid, direction=c.direction, fecha=c.fecha,
+            contraparte_rfc=c.receptor_rfc if emitido else c.emisor_rfc,
+            contraparte_nombre=c.receptor_nombre if emitido else c.emisor_nombre,
+            total=c.total, source=ev.source, detected_at=ev.detected_at,
+        ))
+    return out
+
+
+class AckRequest(BaseModel):
+    ids: list[int] | None = None  # None = all pending
+
+
+@router.post("/alerts/cancellations/ack")
+def acknowledge_cancellations(req: AckRequest, session: Session = Depends(get_session)):
+    q = select(CfdiStatusEvent).where(col(CfdiStatusEvent.acknowledged_at).is_(None))
+    if req.ids is not None:
+        q = q.where(col(CfdiStatusEvent.id).in_(req.ids))
+    events = session.exec(q).all()
+    now = utcnow()
+    for ev in events:
+        ev.acknowledged_at = now
+    session.commit()
+    return {"acknowledged": len(events)}
+
+
+@router.post("/demo/cancel")
+def demo_cancel(client_id: int | None = None, session: Session = Depends(get_session), ctx: AppContext = Depends(get_ctx)):
+    """Demo mode only: make the fake SAT report one vigente CFDI as cancelled."""
+    if ctx.settings.sat_mode != "fake" or not hasattr(ctx.gateway, "cancelled"):
+        raise HTTPException(403, "Solo disponible en modo demostración")
+    q = select(Cfdi).where(Cfdi.estatus == "vigente", col(Cfdi.uuid).not_in(ctx.gateway.cancelled))
+    if client_id:
+        q = q.where(Cfdi.client_id == client_id)
+    cfdi = session.exec(q.order_by(func.random()).limit(1)).first()
+    if cfdi is None:
+        raise HTTPException(404, "No hay CFDIs vigentes para simular una cancelación")
+    ctx.gateway.cancelled.add(cfdi.uuid)
+    client = session.get(Client, cfdi.client_id)
+    return {"uuid": cfdi.uuid, "client": client.nombre, "fecha": cfdi.fecha, "total": cfdi.total}
 
 
 class ImportResult(BaseModel):

@@ -1,6 +1,6 @@
 import { ChangeEvent, useEffect, useMemo, useRef, useState } from "react";
 import { api, type Direction } from "../api";
-import { ErrorBox, MONTHS, PeriodPicker, fmtDate, fmtMoney, useData } from "../components/ui";
+import { ErrorBox, MONTHS, PeriodPicker, fmtDate, fmtDateTime, fmtMoney, useData } from "../components/ui";
 
 interface Props {
   period: { year: number; month: number };
@@ -29,11 +29,21 @@ export default function Cfdis({ period, setPeriod, clientId, setClientId }: Prop
     return () => clearTimeout(t);
   }, [query]);
 
+  const [verifying, setVerifying] = useState(false);
   const cfdis = useData(
     () => (clientId ? api.cfdis(clientId, year, month, direction, search) : Promise.resolve([])),
     [clientId, year, month, direction, search],
+    verifying ? 2000 : undefined,
   );
   const rows = cfdis.data ?? [];
+  const pendingChecks = rows.filter((r) => r.status_check_due).length;
+
+  useEffect(() => {
+    if (verifying && cfdis.data && pendingChecks === 0) {
+      setVerifying(false);
+      setNotice("Verificación terminada: los estatus están actualizados con el SAT.");
+    }
+  }, [verifying, cfdis.data, pendingChecks]);
   const client = clients.data?.find((c) => c.id === clientId);
 
   const totals = useMemo(() => {
@@ -66,7 +76,7 @@ export default function Cfdis({ period, setPeriod, clientId, setClientId }: Prop
     <section>
       <header className="page-head">
         <div>
-          <h1>CFDIs · {MONTHS[month - 1]} {year}</h1>
+          <h1>CFDIs de {MONTHS[month - 1].toLowerCase()} {year}</h1>
           <p className="sub">{client ? `${client.nombre} (${client.rfc})` : "Selecciona un cliente"}</p>
         </div>
         <div className="actions">
@@ -87,6 +97,20 @@ export default function Cfdis({ period, setPeriod, clientId, setClientId }: Prop
         </div>
         <input className="search" placeholder="Buscar UUID, RFC o nombre…" value={query} onChange={(e) => setQuery(e.target.value)} />
         <div className="spacer" />
+        <button
+          disabled={!clientId || verifying}
+          onClick={() =>
+            clientId &&
+            run(async () => {
+              const r = await api.verifyStatus(clientId, year, month);
+              setNotice(`Verificando ${r.queued} facturas con el SAT…`);
+              setVerifying(r.queued > 0);
+              cfdis.reload();
+            })
+          }
+        >
+          {verifying ? `Verificando… ${pendingChecks}` : "Verificar estatus"}
+        </button>
         <button disabled={!clientId} onClick={() => fileInput.current?.click()}>Importar XML/ZIP</button>
         <input ref={fileInput} type="file" accept=".xml,.zip" multiple hidden onChange={onImport} />
         <button disabled={!clientId} onClick={() => clientId && run(() => api.openFolder(clientId))}>Abrir carpeta</button>
@@ -102,7 +126,7 @@ export default function Cfdis({ period, setPeriod, clientId, setClientId }: Prop
         <table>
           <thead>
             <tr>
-              <th>Fecha</th><th>Tipo</th><th>Serie-Folio</th>
+              <th>Fecha</th><th>Tipo</th><th className="nowrap">Serie y folio</th>
               <th>{direction === "emitidos" ? "Receptor" : "Emisor"}</th>
               <th>Método</th><th className="num">Subtotal</th><th className="num">IVA</th><th className="num">Total</th>
               <th>Estatus</th><th>XML</th>
@@ -116,13 +140,17 @@ export default function Cfdis({ period, setPeriod, clientId, setClientId }: Prop
                 <tr key={r.id} className={r.estatus === "cancelado" ? "cancelled" : ""} title={r.uuid}>
                   <td className="nowrap">{fmtDate(r.fecha)}</td>
                   <td>{TIPO[r.tipo_comprobante ?? ""] ?? r.tipo_comprobante}</td>
-                  <td className="mono">{[r.serie, r.folio].filter(Boolean).join("-")}</td>
+                  <td className="mono nowrap">{[r.serie, r.folio].filter(Boolean).join("-")}</td>
                   <td>{name} <span className="mono muted">{rfc}</span></td>
                   <td>{r.metodo_pago}</td>
                   <td className="num">{fmtMoney(r.subtotal)}</td>
                   <td className="num">{fmtMoney(r.iva_trasladado)}</td>
                   <td className="num">{fmtMoney(r.total)}</td>
-                  <td><span className={`badge ${r.estatus === "vigente" ? "ok" : r.estatus === "cancelado" ? "bad" : "muted"}`}>{r.estatus}</span></td>
+                  <td title={r.status_checked_at ? `Verificado con el SAT el ${fmtDateTime(r.status_checked_at)}` : "Sin verificar"}>
+                    <span className={`badge ${r.status_check_due ? "info" : r.estatus === "vigente" ? "ok" : r.estatus === "cancelado" ? "bad" : "muted"}`}>
+                      {r.status_check_due ? "verificando" : r.estatus}
+                    </span>
+                  </td>
                   <td>{r.has_xml ? <button className="link" onClick={() => run(() => api.downloadXml(r))}>XML</button> : <span className="muted">—</span>}</td>
                 </tr>
               );

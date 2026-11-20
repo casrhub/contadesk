@@ -7,6 +7,7 @@ import Jobs from "./pages/Jobs";
 import Cfdis from "./pages/Cfdis";
 import Support from "./pages/Support";
 import BackendGate from "./components/BackendGate";
+import Brand from "./components/Brand";
 
 type Page = "resumen" | "clientes" | "descargas" | "cfdis" | "soporte";
 
@@ -40,9 +41,7 @@ function Shell() {
   return (
     <div className="shell">
       <aside className="sidebar">
-        <div className="brand">
-          Contadesk<span>CFDI</span>
-        </div>
+        <Brand />
         <nav>
           {NAV.map((n) => (
             <button key={n.id} className={page === n.id ? "active" : ""} onClick={() => setPage(n.id)}>
@@ -56,8 +55,8 @@ function Shell() {
           ) : health.data ? (
             <>
               <span className="dot ok">Conectado</span>
-              {health.data.sat_mode === "fake" && <span className="demo">Modo demostración: datos de prueba, no SAT real</span>}
-              <small>v{health.data.version}</small>
+              {health.data.sat_mode === "fake" && <span className="demo">Modo demostración: datos de prueba, sin conexión al SAT</span>}
+              <span className="version">Versión {health.data.version}</span>
             </>
           ) : null}
         </div>

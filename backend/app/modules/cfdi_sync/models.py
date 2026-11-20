@@ -55,6 +55,7 @@ class SyncJob(SQLModel, table=True):
     new: int = 0
     attempts: int = 0  # consecutive failures
     polls: int = 0
+    sat_requests: int = 0  # requests sent to SAT for this job (each one counts against SAT's limits)
     next_run_at: NaiveDatetime = Field(default_factory=utcnow, index=True)
     message: str | None = None
     created_at: NaiveDatetime = Field(default_factory=utcnow)
@@ -110,3 +111,25 @@ class Cfdi(SQLModel, table=True):
     xml_path: str | None = None  # relative to data_dir/cfdi; None = known from metadata only
     source: str = "sat"  # sat / manual
     updated_at: NaiveDatetime = Field(default_factory=utcnow)
+
+    # Status verification (cancellations can happen months after issue)
+    status_checked_at: NaiveDatetime | None = None
+    status_check_due: bool = False  # verify on the next worker pass (manual request or import)
+
+
+class StatusSource(StrEnum):
+    VERIFICACION = "verificacion"  # SAT CFDI status service, checked by Contadesk
+    DESCARGA = "descarga"  # metadata of a new monthly download
+
+
+class CfdiStatusEvent(SQLModel, table=True):
+    """A status change noticed after the CFDI was already known (e.g. vigente -> cancelado)."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    cfdi_id: int = Field(foreign_key="cfdi.id", index=True)
+    client_id: int = Field(foreign_key="client.id", index=True)
+    old_status: str
+    new_status: str
+    source: StatusSource
+    detected_at: NaiveDatetime = Field(default_factory=utcnow, index=True)
+    acknowledged_at: NaiveDatetime | None = Field(default=None, index=True)

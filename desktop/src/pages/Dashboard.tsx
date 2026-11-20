@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api } from "../api";
+import CancellationAlerts from "../components/CancellationAlerts";
 import { EfirmaBadge, ErrorBox, JobBadge, MONTHS, PeriodPicker, fmtDateTime, useData } from "../components/ui";
 
 interface Props {
@@ -20,7 +21,7 @@ export default function Dashboard({ period, setPeriod, onOpenClient }: Props) {
     setNotice(null);
     try {
       const r = await api.startSync(year, month);
-      const skipped = r.skipped.length ? ` · ${r.skipped.length} cliente(s) omitidos: ${r.skipped.map((s) => `${s.rfc} (${s.reason})`).join(", ")}` : "";
+      const skipped = r.skipped.length ? `. Se omitieron ${r.skipped.length} cliente(s): ${r.skipped.map((s) => `${s.rfc} (${s.reason})`).join(", ")}` : "";
       setNotice(r.created ? `${r.created} solicitudes enviadas al SAT${skipped}` : `Todo ya estaba en proceso${skipped}`);
       summary.reload();
     } catch (e) {
@@ -37,8 +38,8 @@ export default function Dashboard({ period, setPeriod, onOpenClient }: Props) {
     <section>
       <header className="page-head">
         <div>
-          <h1>Resumen · {MONTHS[month - 1]} {year}</h1>
-          <p className="sub">Descarga los CFDIs de todos los clientes con un clic. El SAT puede tardar varios minutos; puedes cerrar la app y continuará después.</p>
+          <h1>{MONTHS[month - 1]} {year}</h1>
+          <p className="sub">Descarga los CFDIs del mes de todos tus clientes. El SAT puede tardar varios minutos; si cierras la app, la descarga continúa al volver a abrirla.</p>
         </div>
         <div className="actions">
           <PeriodPicker year={year} month={month} onChange={setPeriod} />
@@ -50,12 +51,22 @@ export default function Dashboard({ period, setPeriod, onOpenClient }: Props) {
 
       {notice && <div className="notice">{notice}</div>}
       <ErrorBox error={summary.error} />
+      <CancellationAlerts onOpenClient={onOpenClient} />
 
-      <div className="kpis">
-        <div className="kpi"><b>{done}/{rows.length}</b><span>clientes descargados</span></div>
-        <div className="kpi"><b>{total("emitidos")}</b><span>CFDIs emitidos</span></div>
-        <div className="kpi"><b>{total("recibidos")}</b><span>CFDIs recibidos</span></div>
-        <div className={`kpi ${total("sin_xml") ? "warn" : ""}`}><b>{total("sin_xml")}</b><span>vigentes sin XML</span></div>
+      <div className="month-band">
+        <div>
+          <div className="progress-label">
+            <strong>{done} de {rows.length}</strong>clientes descargados
+          </div>
+          <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={rows.length} aria-valuenow={done}>
+            <span style={{ width: `${rows.length ? (done / rows.length) * 100 : 0}%` }} />
+          </div>
+        </div>
+        <dl className="stats">
+          <div><dt>Emitidos</dt><dd>{total("emitidos")}</dd></div>
+          <div><dt>Recibidos</dt><dd>{total("recibidos")}</dd></div>
+          <div className={total("sin_xml") ? "warn" : ""}><dt>Vigentes sin XML</dt><dd>{total("sin_xml")}</dd></div>
+        </dl>
       </div>
 
       {rows.length === 0 && summary.data ? (

@@ -34,6 +34,7 @@ export default function Support() {
         </div>
       </header>
       <ErrorBox error={error ?? health.error} />
+      {h?.sat_mode === "fake" && <DemoTools />}
       <table className="kv">
         <tbody>
           {rows.map(([k, v]) => (
@@ -45,5 +46,24 @@ export default function Support() {
         </tbody>
       </table>
     </section>
+  );
+}
+
+function DemoTools() {
+  const [msg, setMsg] = useState<string | null>(null);
+  const simulate = () =>
+    api
+      .demoCancel()
+      .then((r) => setMsg(`El SAT de prueba ahora reporta cancelada una factura de ${r.client} (${r.uuid.slice(0, 8)}…). Contadesk la detectará sola en uno o dos minutos, o al instante con "Verificar estatus" en CFDIs.`))
+      .catch((e: Error) => setMsg(e.message));
+  return (
+    <div className="demo-tools">
+      <div>
+        <h2>Demostración</h2>
+        <p className="sub">Simula que un proveedor o cliente cancela una factura en el SAT después de que ya fue descargada.</p>
+      </div>
+      <button onClick={simulate}>Simular una cancelación</button>
+      {msg && <p className="demo-msg">{msg}</p>}
+    </div>
   );
 }

@@ -17,3 +17,6 @@ desktop/src-tauri/gen/
 *.key
 *.db
 .env
+
+# Client-facing roadmap (kept local, not published)
+ROADMAP-clientes.md

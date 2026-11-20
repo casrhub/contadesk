@@ -1,5 +1,6 @@
 import { ReactNode, useCallback, useEffect, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
+import Brand from "./Brand";
 import { backendConfig, openLogDirNative, waitForBackend, type BackendConfig } from "../api";
 
 type State = { phase: "starting" } | { phase: "ready" } | { phase: "failed"; error: string; config: BackendConfig | null };
@@ -28,7 +29,7 @@ export default function BackendGate({ children }: { children: ReactNode }) {
   return (
     <div className="gate">
       <div className="gate-card">
-        <div className="brand-dark">Contadesk</div>
+        <Brand />
         {state.phase === "starting" ? (
           <>
             <div className="spinner" aria-hidden />

@@ -60,7 +60,25 @@ export interface Cfdi {
   isr_retenido: string | null;
   total: string | null;
   estatus: "vigente" | "cancelado" | "desconocido";
+  status_checked_at: string | null;
+  status_check_due: boolean;
   has_xml: boolean;
+}
+
+export interface CancellationAlert {
+  id: number;
+  cfdi_id: number;
+  client_id: number;
+  client_rfc: string;
+  client_nombre: string;
+  uuid: string;
+  direction: Direction;
+  fecha: string;
+  contraparte_rfc: string;
+  contraparte_nombre: string | null;
+  total: string | null;
+  source: "verificacion" | "descarga";
+  detected_at: string;
 }
 
 export interface MonthSummary {
@@ -196,6 +214,7 @@ export const api = {
     form.append("password", password);
     return json<Client>(`/clients/${id}/efirma`, { method: "PUT", body: form });
   },
+  testEfirma: (id: number) => json<{ ok: boolean; message: string }>(`/clients/${id}/efirma/test`, { method: "POST" }),
 
   startSync: (year: number, month: number, clientIds?: number[]) =>
     json<{ created: number; skipped: { rfc: string; reason: string }[] }>(
@@ -203,11 +222,17 @@ export const api = {
       post({ year, month, client_ids: clientIds ?? null }),
     ),
   jobs: (activeOnly = false) => json<Job[]>(`/sync/jobs?${qs({ active_only: activeOnly ? "true" : undefined })}`),
+  checkJobsNow: () => json<{ checked: number }>("/sync/jobs/check-now", { method: "POST" }),
   retryJob: (id: number) => json<Job>(`/sync/jobs/${id}/retry`, { method: "POST" }),
 
   summary: (year: number, month: number) => json<MonthSummary[]>(`/cfdis/summary?${qs({ year, month })}`),
   cfdis: (clientId: number, year: number, month: number, direction?: Direction, q?: string) =>
     json<Cfdi[]>(`/cfdis?${qs({ client_id: clientId, year, month, direction, q })}`),
+  verifyStatus: (clientId: number, year: number, month: number) =>
+    json<{ queued: number }>(`/cfdis/verify?${qs({ client_id: clientId, year, month })}`, { method: "POST" }),
+  cancellationAlerts: () => json<CancellationAlert[]>("/alerts/cancellations"),
+  acknowledgeAlerts: (ids?: number[]) => json("/alerts/cancellations/ack", post({ ids: ids ?? null })),
+  demoCancel: () => json<{ uuid: string; client: string; fecha: string; total: string }>("/demo/cancel", { method: "POST" }),
   importFiles: (clientId: number, files: File[]) => {
     const form = new FormData();
     files.forEach((f) => form.append("files", f));

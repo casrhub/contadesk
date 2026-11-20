@@ -12,13 +12,16 @@ import logging
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from sqlmodel import Session
+from sqlalchemy import func
+from sqlmodel import Session, select
 
 from app.core.efirma import load_signer
 from app.core.models import Client
 from app.core.vault import Vault
 from app.db import utcnow
-from app.modules.cfdi_sync.gateway import COD_ACCEPTED, COD_NO_DATA, SatGateway, SatSession, SatState
+from app.modules.cfdi_sync.gateway import (
+    COD_ACCEPTED, COD_NO_DATA, SatGateway, SatSession, SatState, explain_rejection,
+)
 from app.modules.cfdi_sync.models import JobKind, JobStatus, SyncJob
 from app.modules.cfdi_sync.parser import CfdiParseError
 from app.modules.cfdi_sync.store import iter_zip, save_cfdi_xml, save_metadata
@@ -26,8 +29,10 @@ from app.modules.cfdi_sync.store import iter_zip, save_cfdi_xml, save_metadata
 log = logging.getLogger(__name__)
 
 MAX_ATTEMPTS = 8
-POLL_DELAYS = [30, 60, 120, 300, 600]  # seconds; SAT usually takes minutes, sometimes hours
-MAX_POLLS = 300  # ~2 days at 10 min; SAT expires requests after 72h
+# Seconds between checks of a request SAT is still preparing. XML packages usually take 5-30 min,
+# sometimes hours: check every minute for the first ~10 min, every 2 min until ~30 min, then every 5.
+POLL_DELAYS = [30] + [60] * 9 + [120] * 10 + [300]
+MAX_POLLS = 800  # ~2.7 days at 5 min; SAT expires requests after 72h
 
 
 def month_range(year: int, month: int) -> tuple[datetime, datetime]:
@@ -83,7 +88,7 @@ def advance(session: Session, job: SyncJob, sessions: SessionCache, cfdi_dir: Pa
         delays = getattr(sessions.gateway, "poll_delays", POLL_DELAYS)
 
         if job.status == JobStatus.PENDIENTE:
-            _do_request(job, sat, delays)
+            _do_request(session, job, sat, delays)
         elif job.status == JobStatus.SOLICITADO:
             _do_poll(job, sat, delays)
         elif job.status == JobStatus.DESCARGANDO:
@@ -107,8 +112,33 @@ def advance(session: Session, job: SyncJob, sessions: SessionCache, cfdi_dir: Pa
     session.commit()
 
 
-def _do_request(job: SyncJob, sat: SatSession, delays: list[int]) -> None:
-    r = sat.request(job.direction, job.kind, job.fecha_inicial, job.fecha_final)
+def sat_window(session: Session, job: SyncJob, now: datetime | None = None) -> tuple[datetime, datetime]:
+    """The dates actually sent to SAT for this job.
+
+    SAT refuses a request identical to one still in process (5005) and caps identical CFDI requests
+    for life (5002), so each repeat of the same period starts one second earlier than the last. Those
+    extra seconds belong to the previous month; their CFDIs are filed under their own month and the
+    upsert makes them harmless. SAT also rejects final dates in the future, so the current month ends
+    a minute ago (local time, which is what SAT compares against).
+    """
+    earlier = session.exec(
+        select(func.coalesce(func.sum(SyncJob.sat_requests), 0)).where(
+            SyncJob.client_id == job.client_id, SyncJob.direction == job.direction,
+            SyncJob.kind == job.kind, SyncJob.fecha_inicial == job.fecha_inicial, SyncJob.id != job.id,
+        )
+    ).one()
+    start = job.fecha_inicial - timedelta(seconds=earlier + job.sat_requests)
+    now = (now or datetime.now()).replace(microsecond=0)
+    return start, min(job.fecha_final, now - timedelta(minutes=1))
+
+
+def _do_request(session: Session, job: SyncJob, sat: SatSession, delays: list[int]) -> None:
+    start, end = sat_window(session, job)
+    # Count the request before sending it: if the answer is lost, SAT may still have registered it.
+    job.sat_requests += 1
+    session.add(job)
+    session.commit()
+    r = sat.request(job.direction, job.kind, start, end)
     if r.code == COD_NO_DATA:
         _finish(job, JobStatus.SIN_RESULTADOS, r.message)
     elif r.code == COD_ACCEPTED and r.request_id:
@@ -117,8 +147,7 @@ def _do_request(job: SyncJob, sat: SatSession, delays: list[int]) -> None:
         job.message = "Solicitud aceptada por el SAT; esperando paquetes"
         job.next_run_at = utcnow() + timedelta(seconds=delays[0])
     else:
-        # 5002 (límite de solicitudes de por vida), 5005 (solicitud duplicada), 300x (auth) …
-        raise PermanentJobError(f"SAT rechazó la solicitud ({r.code}): {r.message}")
+        raise PermanentJobError(explain_rejection(r.code, r.message))
 
 
 def _do_poll(job: SyncJob, sat: SatSession, delays: list[int]) -> None:

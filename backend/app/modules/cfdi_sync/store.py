@@ -11,7 +11,7 @@ from sqlmodel import Session, select
 
 from app.core.models import Client
 from app.db import utcnow
-from app.modules.cfdi_sync.models import Cfdi, Direction
+from app.modules.cfdi_sync.models import Cfdi, CfdiStatusEvent, Direction, StatusSource
 from app.modules.cfdi_sync.parser import CfdiParseError, parse_cfdi, parse_metadata
 
 MAX_ZIP_MEMBER = 20 * 1024 * 1024  # guard against zip bombs
@@ -45,11 +45,29 @@ def _upsert(session: Session, client_id: int, uuid: str, values: dict) -> bool:
     if existing is None:
         session.add(Cfdi(client_id=client_id, uuid=uuid, **values))
         return True
+    new_status = values.get("estatus")
+    if new_status is not None:
+        record_status_change(session, existing, new_status, StatusSource.DESCARGA)
     for k, v in values.items():
         if v is not None:
             setattr(existing, k, v)
     existing.updated_at = utcnow()
     return False
+
+
+KNOWN_STATUSES = ("vigente", "cancelado")
+
+
+def record_status_change(session: Session, cfdi: Cfdi, new_status: str, source: StatusSource) -> bool:
+    """Log a change between known statuses (the first status a CFDI gets is not a "change").
+    Returns True if an event was recorded. Does not modify cfdi.estatus itself."""
+    if cfdi.estatus not in KNOWN_STATUSES or new_status not in KNOWN_STATUSES or new_status == cfdi.estatus:
+        return False
+    if cfdi.id is None:
+        session.flush()
+    session.add(CfdiStatusEvent(cfdi_id=cfdi.id, client_id=cfdi.client_id,
+                                old_status=cfdi.estatus, new_status=new_status, source=source))
+    return True
 
 
 def save_cfdi_xml(
@@ -68,9 +86,10 @@ def save_cfdi_xml(
     rel = xml_relpath(client.rfc, direction, fields["fecha"], fields["uuid"])
     _write_atomic(cfdi_dir / rel, xml)
     uuid = fields.pop("uuid")
-    return _upsert(session, client.id, uuid, {
-        **fields, "direction": direction, "xml_path": rel.as_posix(), "source": source,
-    })
+    values = {**fields, "direction": direction, "xml_path": rel.as_posix(), "source": source}
+    if source == "manual":
+        values["status_check_due"] = True  # imported files carry no status: ask SAT
+    return _upsert(session, client.id, uuid, values)
 
 
 def save_metadata(session: Session, client: Client, text: str, direction: Direction) -> tuple[int, int]:
@@ -79,7 +98,7 @@ def save_metadata(session: Session, client: Client, text: str, direction: Direct
     processed = new = 0
     for row in parse_metadata(text):
         uuid = row.pop("uuid")
-        is_new = _upsert(session, client.id, uuid, {**row, "direction": direction})
+        is_new = _upsert(session, client.id, uuid, {**row, "direction": direction, "status_checked_at": utcnow()})
         processed += 1
         new += int(is_new)
     return processed, new
