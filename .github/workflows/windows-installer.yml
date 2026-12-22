@@ -1,0 +1,75 @@
+# Builds the Windows installer (NSIS .exe and .msi) on a Windows runner.
+# The installer must be built on Windows: the backend is frozen with PyInstaller for the OS it runs on.
+# Download it from the run page, under "Artifacts".
+name: Windows installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, "r1-*"]
+    tags: ["v*"]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+
+      - name: Backend tests (on Windows)
+        working-directory: backend
+        run: uv run pytest -q
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Freeze the backend
+        working-directory: desktop
+        run: npm run build:backend
+
+      - name: Smoke test the frozen backend
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem desktop/src-tauri/binaries/contadesk-backend-*.exe | Select-Object -First 1
+          $data = Join-Path $env:RUNNER_TEMP "contadesk-smoke"
+          $env:CFDI_DATA_DIR = $data; $env:CFDI_PORT = "8799"; $env:CFDI_SAT_MODE = "real"; $env:CFDI_API_TOKEN = "smoke"
+          $p = Start-Process -FilePath $exe.FullName -PassThru -NoNewWindow `
+            -RedirectStandardOutput "$data-out.log" -RedirectStandardError "$data-err.log"
+          $sw = [Diagnostics.Stopwatch]::StartNew(); $ok = $false
+          while ($sw.Elapsed.TotalSeconds -lt 120 -and -not $ok) {
+            try { Invoke-RestMethod http://127.0.0.1:8799/health | Out-Null; $ok = $true } catch { Start-Sleep -Milliseconds 500 }
+          }
+          Write-Host "backend answered: $ok after $([int]$sw.Elapsed.TotalSeconds) s"
+          if ($ok) {
+            $h = @{ "X-Api-Token" = "smoke" }
+            $c = Invoke-RestMethod -Method Post http://127.0.0.1:8799/clients -Headers $h -ContentType "application/json" `
+              -Body '{"rfc":"EKU9003173C9","nombre":"PRUEBA","regimen":"moral"}'
+            Write-Host "client created: $($c.id)"
+          }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Get-Content "$data-out.log", "$data-err.log" -ErrorAction SilentlyContinue | Select-String "startup|ERROR|Error|Traceback"
+          if (-not $ok) { exit 1 }
+
+      - name: Build the installer
+        working-directory: desktop
+        run: npx tauri build --config src-tauri/tauri.release.conf.json --bundles nsis,msi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Contadesk-windows-${{ github.sha }}
+          path: |
+            desktop/src-tauri/target/release/bundle/nsis/*.exe
+            desktop/src-tauri/target/release/bundle/msi/*.msi
+          if-no-files-found: error

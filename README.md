@@ -56,7 +56,7 @@ The release app starts the backend itself in real SAT mode, with a per-launch AP
 | Data + DB | `~/Library/Application Support/Contadesk` · `%LOCALAPPDATA%\Contadesk\Contadesk`, demo in `demo/` (`CFDI_DATA_DIR`) | app data folder `mx.contadesk.app`. Shown in **Soporte** |
 | Logs | terminal + `<data>/logs/contadesk.log` | `<data>/logs/contadesk.log` (rotating, 5×5 MB) + `backend-console.log` (raw sidecar output, catches crashes before logging starts) |
 
-`/health` reports the version, mode, port, data folder and log file. If the backend doesn't answer within 45 s, the app shows an error screen with a button to open the log folder.
+`/health` reports the version, mode, port, data folder and log file. If the backend doesn't answer within 120 s, the app shows an error screen with a button to open the log folder.
 
 ## How R1 works
 

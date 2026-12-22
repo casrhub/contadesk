@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hmac
 import logging
+import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -30,14 +31,29 @@ ALLOWED_ORIGINS = ["http://localhost:1420", "http://127.0.0.1:1420", "tauri://lo
 
 def create_app(settings: Settings | None = None, gateway: SatGateway | None = None) -> FastAPI:
     settings = settings or load_settings()
+    log = logging.getLogger("contadesk")
+    t = time.monotonic()
+
+    def step(name: str) -> None:
+        # Startup timings in the log, to tell a slow disk or antivirus from a slow step on a client's PC.
+        nonlocal t
+        now = time.monotonic()
+        log.info("startup: %s %.1fs", name, now - t)
+        t = now
+
     claim_data_dir(settings)
     engine = make_engine(settings.db_path)
     init_db(engine)
+    step("database")
     with Session(engine) as session:
         reparse_outdated(session, settings.cfdi_dir)
+    step("reparse")
     if gateway is None:
         gateway = SatcfdiGateway() if settings.sat_mode == "real" else FakeSatGateway()
-    ctx = AppContext(settings=settings, engine=engine, vault=load_vault(settings.vault_key), gateway=gateway)
+    step("SAT gateway")
+    vault = load_vault(settings.vault_key)
+    step("e.firma vault")
+    ctx = AppContext(settings=settings, engine=engine, vault=vault, gateway=gateway)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -107,6 +123,7 @@ def run() -> None:
     )
     try:
         app = create_app(settings)
+        log.info("startup: app ready")
     except Exception:
         log.exception("startup failed")
         raise

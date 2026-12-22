@@ -164,7 +164,7 @@ export const openLogDirNative = () => invoke("open_log_dir");
  * Wait until the backend answers /health. A freshly launched backend needs a few seconds
  * (longer on the first run on Windows, while the bundled Python unpacks).
  */
-export async function waitForBackend(timeoutMs = 45000): Promise<Health> {
+export async function waitForBackend(timeoutMs = 120000): Promise<Health> {
   const deadline = Date.now() + timeoutMs;
   let lastError: unknown;
   while (Date.now() < deadline) {

@@ -7,6 +7,8 @@ If the keychain entry is lost, stored e.firmas cannot be decrypted and must be u
 
 from __future__ import annotations
 
+import sys
+
 import keyring
 from cryptography.fernet import Fernet, InvalidToken
 
@@ -35,10 +37,22 @@ class Vault:
             ) from e
 
 
+def _use_os_keyring() -> None:
+    """Pick the OS store directly. Left alone, keyring probes every backend it can import, which took
+    8 s per launch in the packaged app; naming it also makes PyInstaller bundle the right one."""
+    if sys.platform == "win32":
+        from keyring.backends.Windows import WinVaultKeyring
+        keyring.set_keyring(WinVaultKeyring())
+    elif sys.platform == "darwin":
+        from keyring.backends.macOS import Keyring
+        keyring.set_keyring(Keyring())
+
+
 def load_vault(explicit_key: str | None = None) -> Vault:
     if explicit_key:
         return Vault(explicit_key)
     try:
+        _use_os_keyring()
         key = keyring.get_password(KEYRING_SERVICE, KEYRING_USER)
         if key is None:
             key = Fernet.generate_key().decode()
