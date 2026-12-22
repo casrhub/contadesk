@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { EfirmaStatus, JobStatus } from "../api";
+import type { EfirmaStatus, JobStatus, MonthState } from "../api";
 
 export const MONTHS = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto",
   "Septiembre", "Octubre", "Noviembre", "Diciembre"];
@@ -96,3 +96,23 @@ export function useData<T>(load: () => Promise<T>, deps: unknown[], pollMs?: num
 export function ErrorBox({ error }: { error: string | null }) {
   return error ? <div className="error-box" role="alert">{error}</div> : null;
 }
+
+const MONTH_STATE: Record<MonthState, [string, string]> = {
+  sin_descargar: ["Sin descargar", "muted"],
+  en_proceso: ["Descargando…", "info"],
+  esperando_sat: ["Esperando al SAT", "warn"],
+  error: ["Error", "bad"],
+  listo: ["Descargado", "ok"],
+  sin_cfdis: ["Sin CFDIs", "muted"],
+  parcial: ["Parcial", "warn"],
+};
+
+export const monthStateLabel = (s: MonthState) => MONTH_STATE[s][0];
+export const isBusy = (s: MonthState) => s === "en_proceso" || s === "esperando_sat";
+
+export function MonthBadge({ state, detail }: { state: MonthState; detail?: string | null }) {
+  const [label, tone] = MONTH_STATE[state];
+  return <span className={`badge ${tone}`} title={detail ?? undefined}>{label}</span>;
+}
+
+export const monthName = (m: number) => MONTHS[m - 1].toLowerCase();

@@ -63,6 +63,18 @@ export interface Cfdi {
   status_checked_at: string | null;
   status_check_due: boolean;
   has_xml: boolean;
+  // Complementos de pago only (their Total is always 0): amount paid and IVA of the paid invoices.
+  monto_pagos: string | null; // applied to invoices
+  monto_declarado: string | null; // the complement's own Monto; can be higher
+  iva_pagos: string | null;
+  // PPD invoices only: paid so far by the downloaded complementos de pago.
+  pago_estado: "pagada" | "parcial" | "sin_pago" | null;
+  pago_pagado: string | null;
+  pago_saldo: string | null;
+  // Complementos de pago only: earliest FechaPago in it.
+  pago_fecha: string | null;
+  // Complemento issued in another month, listed because its payment falls in this month.
+  otro_periodo: boolean;
 }
 
 export interface CancellationAlert {
@@ -90,8 +102,23 @@ export interface MonthSummary {
   recibidos: number;
   cancelados: number;
   sin_xml: number;
-  last_sync_status: JobStatus | null;
-  last_sync_at: string | null;
+  estado: MonthState;
+  estado_detalle: string | null;
+  actualizado: string | null;
+  errores: number; // failed requests, retryable even while others still run
+}
+
+/** Where a client's month stands: one state for its four SAT requests. */
+export type MonthState = "sin_descargar" | "en_proceso" | "esperando_sat" | "error" | "listo" | "sin_cfdis" | "parcial";
+
+export interface ClientMonth {
+  month: number;
+  estado: MonthState;
+  estado_detalle: string | null;
+  actualizado: string | null;
+  errores: number;
+  emitidos: number;
+  recibidos: number;
 }
 
 export interface Health {
@@ -196,6 +223,31 @@ const qs = (params: Record<string, string | number | undefined | null>) => {
   return p.toString();
 };
 
+export interface ScheduleDay { day: number; current: boolean }
+export interface Schedule {
+  enabled: boolean;
+  hour: number;
+  days: ScheduleDay[];
+  weekly: { enabled: boolean; weekday: number };
+}
+export interface ScheduleRead extends Schedule {
+  next_run_at: string | null; // local time, no zone
+  recent: { id: number; slot: string | null; periods: string; created_at: string; finished_at: string | null }[];
+}
+
+export type NoticeLevel = "info" | "ok" | "warn" | "error";
+export interface Notice {
+  id: number;
+  created_at: string;
+  level: NoticeLevel;
+  title: string;
+  body: string;
+  client_id: number | null;
+  batch_id: number | null;
+  read_at: string | null;
+}
+export interface Unread { unread: number; errors: number }
+
 // ---------------------------------------------------------------- endpoints
 
 export const api = {
@@ -204,6 +256,7 @@ export const api = {
   openData: () => json("/support/open-data", { method: "POST" }),
 
   clients: () => json<Client[]>("/clients"),
+  client: (id: number) => json<Client>(`/clients/${id}`),
   createClient: (data: { rfc: string; nombre: string; regimen: Regimen | null }) => json<Client>("/clients", post(data)),
   updateClient: (id: number, data: Partial<Pick<Client, "nombre" | "regimen" | "notas" | "activo">>) =>
     json<Client>(`/clients/${id}`, { ...post(data), method: "PATCH" }),
@@ -214,6 +267,8 @@ export const api = {
     form.append("password", password);
     return json<Client>(`/clients/${id}/efirma`, { method: "PUT", body: form });
   },
+  clientUsage: (id: number) => json<Record<string, number>>(`/clients/${id}/usage`),
+  deleteClient: async (id: number) => { await request(`/clients/${id}`, { method: "DELETE" }); },
   testEfirma: (id: number) => json<{ ok: boolean; message: string }>(`/clients/${id}/efirma/test`, { method: "POST" }),
 
   startSync: (year: number, month: number, clientIds?: number[]) =>
@@ -221,13 +276,35 @@ export const api = {
       "/sync",
       post({ year, month, client_ids: clientIds ?? null }),
     ),
-  jobs: (activeOnly = false) => json<Job[]>(`/sync/jobs?${qs({ active_only: activeOnly ? "true" : undefined })}`),
+  clientMonths: (id: number, year: number) => json<ClientMonth[]>(`/clients/${id}/months?${qs({ year })}`),
+  retryMonth: (id: number, year: number, month: number) =>
+    json<{ created: number }>(`/clients/${id}/months/${year}/${month}/retry`, { method: "POST" }),
+  /** Exact days (ISO dates, both inclusive) for the given clients, as one download with one notice. */
+  syncDates: (desde: string, hasta: string, clientIds?: number[]) =>
+    json<{ created: number; months: number; skipped: { rfc: string; nombre: string; reason: string }[] }>(
+      "/sync",
+      post({ desde, hasta, client_ids: clientIds ?? null }),
+    ),
+  /** Every month from `from` to `to` (inclusive) for the given clients, as one download with one notice. */
+  syncRange: (from: { year: number; month: number }, to: { year: number; month: number }, clientIds?: number[]) =>
+    json<{ created: number; months: number; skipped: { rfc: string; nombre: string; reason: string }[] }>(
+      "/sync",
+      post({ year: from.year, month: from.month, to_year: to.year, to_month: to.month, client_ids: clientIds ?? null }),
+    ),
+  jobs: (activeOnly = false, limit = 1000) =>
+    json<Job[]>(`/sync/jobs?${qs({ active_only: activeOnly ? "true" : undefined, limit })}`),
   checkJobsNow: () => json<{ checked: number }>("/sync/jobs/check-now", { method: "POST" }),
   retryJob: (id: number) => json<Job>(`/sync/jobs/${id}/retry`, { method: "POST" }),
+  schedule: () => json<ScheduleRead>("/schedule"),
+  saveSchedule: (s: Schedule) => json<ScheduleRead>("/schedule", { ...post(s), method: "PUT" }),
+
+  notices: () => json<Notice[]>("/notifications"),
+  unread: () => json<Unread>("/notifications/unread"),
+  markRead: (ids?: number[]) => json<Unread>("/notifications/read", post({ ids: ids ?? null })),
 
   summary: (year: number, month: number) => json<MonthSummary[]>(`/cfdis/summary?${qs({ year, month })}`),
-  cfdis: (clientId: number, year: number, month: number, direction?: Direction, q?: string) =>
-    json<Cfdi[]>(`/cfdis?${qs({ client_id: clientId, year, month, direction, q })}`),
+  cfdis: (clientId: number, year: number, month: number, direction?: Direction, q?: string, sinPagosNomina = false) =>
+    json<Cfdi[]>(`/cfdis?${qs({ client_id: clientId, year, month, direction, q, sin_pagos_nomina: sinPagosNomina ? "true" : undefined })}`),
   verifyStatus: (clientId: number, year: number, month: number) =>
     json<{ queued: number }>(`/cfdis/verify?${qs({ client_id: clientId, year, month })}`, { method: "POST" }),
   cancellationAlerts: () => json<CancellationAlert[]>("/alerts/cancellations"),
@@ -246,8 +323,8 @@ export const api = {
   // (running on this same computer) saves the file and opens it in Excel / Finder / Explorer.
 
   /** Desktop: saves the workbook in the client's folder and opens it in Excel. Browser: downloads it. */
-  async exportExcel(clientId: number, year: number, month: number) {
-    const params = qs({ client_id: clientId, year, month });
+  async exportExcel(clientId: number, year: number, month: number, sinPagosNomina = false) {
+    const params = qs({ client_id: clientId, year, month, sin_pagos_nomina: sinPagosNomina ? "true" : undefined });
     if (isTauri()) {
       await json(`/cfdis/export/open?${params}`, { method: "POST" });
       return;
@@ -278,3 +355,58 @@ function saveBlob(blob: Blob, filename: string) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
+
+// ---------------------------------------------------------------- impuestos (pago provisional)
+
+export interface PerfilFiscal { client_id: number; regimen_sat: string; inicio: string }
+
+export interface LineaImpuestos {
+  clave: string;
+  fecha: string;
+  tipo: "factura" | "nota de crédito" | "pago";
+  uuid: string;
+  complemento_uuid: string | null;
+  rfc: string;
+  nombre: string | null;
+  base: string;
+  iva: string;
+  iva_retenido: string;
+  isr_retenido: string;
+  uso_cfdi: string | null;
+  incluido: boolean;
+  sugerido: boolean;
+  motivo: string | null;
+  nota: string | null;
+  ajustado: boolean;
+  aviso: string | null;
+  revisar: string | null; // counted, but worth confirming (large amounts)
+}
+
+export interface MesImpuestos {
+  month: number;
+  activo: boolean;
+  ingresos: string; ingresos_acumulados: string;
+  deducciones: string; deducciones_acumuladas: string;
+  base: string; perdida: string;
+  tramo_limite_inferior: string | null; tramo_cuota_fija: string | null; tramo_tasa: string | null;
+  isr_causado: string; pagos_provisionales_previos: string;
+  isr_retenido: string; isr_retenido_acumulado: string;
+  isr_a_cargo: string; isr_retenciones_excedentes: string;
+  iva_trasladado: string; iva_retenido: string; iva_acreditable: string;
+  iva_saldo_favor_previo: string; iva_a_cargo: string; iva_saldo_favor: string;
+  avisos: string[];
+}
+
+export const taxApi = {
+  perfil: (clientId: number) => json<PerfilFiscal | null>(`/clients/${clientId}/perfil-fiscal`),
+  savePerfil: (clientId: number, p: { regimen_sat: string; inicio: string }) =>
+    json<PerfilFiscal>(`/clients/${clientId}/perfil-fiscal`, { ...post(p), method: "PUT" }),
+  provisional: (clientId: number, year: number, month: number) =>
+    json<{ perfil: PerfilFiscal | null; meses: MesImpuestos[] }>(`/clients/${clientId}/provisional?${qs({ year, month })}`),
+  detalle: (clientId: number, year: number, month: number) =>
+    json<{ ingresos: LineaImpuestos[]; deducciones: LineaImpuestos[] }>(`/clients/${clientId}/provisional/${year}/${month}`),
+  ajustar: (clientId: number, clave: string, incluir: boolean, nota?: string | null) =>
+    json(`/clients/${clientId}/provisional/ajustes`, { ...post({ clave, incluir, nota: nota ?? null }), method: "PUT" }),
+  quitarAjuste: (clientId: number, clave: string) =>
+    request(`/clients/${clientId}/provisional/ajustes/${encodeURIComponent(clave)}`, { method: "DELETE" }),
+};

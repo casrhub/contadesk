@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlmodel import Session
 
 from app.config import Settings, claim_data_dir, load_settings
 from app.context import AppContext
@@ -16,7 +17,9 @@ from app.core.vault import load_vault
 from app.db import init_db, make_engine
 from app.logging_setup import setup_logging
 from app.modules.cfdi_sync import router as cfdi_router
+from app.modules.impuestos import router as impuestos_router
 from app.modules.cfdi_sync.gateway import FakeSatGateway, SatcfdiGateway, SatGateway
+from app.modules.cfdi_sync.store import reparse_outdated
 from app.modules.cfdi_sync.worker import SyncWorker
 
 VERSION = "0.1.0"
@@ -30,6 +33,8 @@ def create_app(settings: Settings | None = None, gateway: SatGateway | None = No
     claim_data_dir(settings)
     engine = make_engine(settings.db_path)
     init_db(engine)
+    with Session(engine) as session:
+        reparse_outdated(session, settings.cfdi_dir)
     if gateway is None:
         gateway = SatcfdiGateway() if settings.sat_mode == "real" else FakeSatGateway()
     ctx = AppContext(settings=settings, engine=engine, vault=load_vault(settings.vault_key), gateway=gateway)
@@ -85,6 +90,7 @@ def create_app(settings: Settings | None = None, gateway: SatGateway | None = No
 
     app.include_router(clients.router)
     app.include_router(cfdi_router.router)
+    app.include_router(impuestos_router.router)
     return app
 
 

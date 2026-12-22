@@ -9,11 +9,15 @@ import time
 from sqlmodel import Session, col, select
 
 from app.db import utcnow
+from app.modules.cfdi_sync.automation import (
+    check_batches, check_efirmas, notify_verified_cancellations, run_schedule,
+)
 from app.modules.cfdi_sync.engine import SessionCache, advance
 from app.modules.cfdi_sync.models import ACTIVE_STATUSES, SyncJob
 from app.modules.cfdi_sync.status import check_batch, has_urgent
 
 STATUS_BACKOFF = 60  # seconds to pause verification after SAT fails
+EFIRMA_CHECK_EVERY = 3600  # seconds between e.firma expiry checks
 
 log = logging.getLogger(__name__)
 
@@ -32,6 +36,16 @@ def run_due_jobs(ctx, sessions: SessionCache, limit: int = 20) -> int:
         return len(jobs)
 
 
+def run_automation(ctx, check_efirma: bool = False) -> bool:
+    """Start a due scheduled download and write notices. Returns True if a run started."""
+    with Session(ctx.engine) as session:
+        started = run_schedule(session, ctx.gateway) is not None
+        check_batches(session)
+        if check_efirma:
+            check_efirmas(session)
+        return started
+
+
 def run_status_checks(ctx, force: bool = False) -> tuple[int, bool]:
     """One verification batch. Returns (checked, sat_failed)."""
     with Session(ctx.engine) as session:
@@ -40,6 +54,7 @@ def run_status_checks(ctx, force: bool = False) -> tuple[int, bool]:
         checked, cancelled, failed = check_batch(session, ctx.gateway, ctx.settings.status_batch)
         if cancelled:
             log.info("status check: %s CFDI(s) newly cancelled", cancelled)
+            notify_verified_cancellations(session, cancelled)
         return checked, failed
 
 
@@ -52,6 +67,7 @@ class SyncWorker:
         self._thread = threading.Thread(target=self._run, name="cfdi-sync-worker", daemon=True)
         self._last_periodic = 0.0
         self._status_paused_until = 0.0
+        self._last_efirma_check = float("-inf")
 
     def start(self) -> None:
         self._thread.start()
@@ -67,6 +83,14 @@ class SyncWorker:
 
     def _run(self) -> None:
         while not self._stop.is_set():
+            try:
+                now = time.monotonic()
+                efirma = now - self._last_efirma_check >= EFIRMA_CHECK_EVERY
+                if efirma:
+                    self._last_efirma_check = now
+                run_automation(self.ctx, check_efirma=efirma)
+            except Exception:
+                log.exception("automation tick failed")
             try:
                 busy = run_due_jobs(self.ctx, self.sessions)
             except Exception:

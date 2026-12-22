@@ -22,10 +22,9 @@ export default function Support() {
   ];
 
   return (
-    <section>
-      <header className="page-head">
+    <>
+      <header className="section-head">
         <div>
-          <h1>Soporte</h1>
           <p className="sub">Si algo falla, abre la carpeta de registros y envía los archivos <code>contadesk.log</code> a soporte.</p>
         </div>
         <div className="actions">
@@ -45,7 +44,7 @@ export default function Support() {
           ))}
         </tbody>
       </table>
-    </section>
+    </>
   );
 }
 

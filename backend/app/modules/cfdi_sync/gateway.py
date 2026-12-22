@@ -28,6 +28,11 @@ from app.modules.cfdi_sync.models import Direction, JobKind
 # SAT CodEstatus values that matter to us
 COD_ACCEPTED = "5000"
 COD_NO_DATA = "5004"
+COD_LIFETIME_LIMIT = "5002"  # this exact request was already made twice, ever
+COD_DUPLICATE = "5005"  # this exact request is already in process
+# "Error no controlado": SAT failed on its side. Seen on whole days when its XML service is down,
+# while metadata keeps working. Not the request's fault, so it is retried hours later.
+COD_SAT_OUTAGE = "404"
 
 
 class SatState(StrEnum):
@@ -283,6 +288,8 @@ class FakeSatGateway:
     poll_delays: list[int] = field(default_factory=lambda: [2, 3])  # demo mode: seconds, not minutes
     cancelled: set[str] = field(default_factory=set)  # UUIDs "cancelled at SAT" after download (demo)
     recheck_after: timedelta = timedelta(seconds=30)  # demo: re-verify quickly so cancellations show live
+    outages: int = 0  # demo/tests: fail this many requests with SAT's "Error no controlado"
+    outage_delays: list[timedelta] = field(default_factory=lambda: [timedelta(seconds=20)] * 3)  # demo: seconds
 
     def check_status(self, uuid, emisor_rfc, receptor_rfc, total) -> CfdiState:
         return CfdiState.CANCELADO if uuid.upper() in self.cancelled else CfdiState.VIGENTE
@@ -315,6 +322,9 @@ class _FakeSession:
         # "now"; the demo data is generated per calendar month so repeated downloads match.
         month = datetime(end.year, end.month, 1)
         month_end = datetime(end.year, end.month, calendar.monthrange(end.year, end.month)[1], 23, 59, 59)
+        if self.gw.outages > 0:
+            self.gw.outages -= 1
+            return RequestResult(None, COD_SAT_OUTAGE, "Error no controlado.")
         rid = str(uuidlib.uuid4())
         self.gw.requests[rid] = _FakeRequest(direction, kind, month, month_end)
         self.gw.rfcs[rid] = self.rfc

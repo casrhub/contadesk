@@ -81,7 +81,7 @@ def test_full_sync_flow(api, ctx, monkeypatch):
     monkeypatch.setattr(cfdi_router, "reveal_path", opened.append)
     c = _create_client(api)
     r = api.post("/sync", json={"year": 2026, "month": 10})
-    assert r.json() == {"created": 4, "skipped": []}  # emitidos/recibidos × cfdi/metadata
+    assert r.json() == {"created": 4, "skipped": [], "months": 1}  # emitidos/recibidos × cfdi/metadata
     assert api.post("/sync", json={"year": 2026, "month": 10}).json()["created"] == 0  # no duplicates
 
     _drain(ctx)
@@ -104,7 +104,7 @@ def test_full_sync_flow(api, ctx, monkeypatch):
 
     [summary] = api.get("/cfdis/summary", params={"year": 2026, "month": 10}).json()
     assert summary["emitidos"] == 10 and summary["sin_xml"] == 0
-    assert summary["last_sync_status"] == "completado"
+    assert summary["estado"] == "listo"
 
     xlsx = api.get("/cfdis/export", params={"client_id": c["id"], "year": 2026, "month": 10})
     assert xlsx.status_code == 200 and xlsx.content[:2] == b"PK"

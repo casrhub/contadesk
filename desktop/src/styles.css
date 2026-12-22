@@ -255,3 +255,139 @@ table.kv td { word-break: break-all; }
 .demo-tools { display: grid; grid-template-columns: 1fr auto; gap: 8px 20px; align-items: center; border: 1px dashed var(--line-strong); border-radius: var(--r-lg); padding: 18px 22px; margin-bottom: 20px; background: var(--wash); }
 .demo-tools h2 { font-size: 19px; margin-bottom: 2px; }
 .demo-msg { grid-column: 1 / -1; margin: 4px 0 0; color: var(--ink-2); }
+
+/* Avisos */
+.sidebar nav button { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.count { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--blue); color: #fff; font-size: 11.5px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; }
+.count.bad { background: var(--bad); }
+.notices { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--paper); }
+.notice-item { display: grid; grid-template-columns: 112px 1fr auto; gap: 16px; align-items: start; padding: 14px 18px; border-top: 1px solid var(--line); }
+.notice-item:first-child { border-top: 0; }
+.notice-item.fresh { background: var(--wash); box-shadow: inset 3px 0 0 var(--blue); }
+.notice-item .badge { justify-self: start; margin-top: 1px; }
+.notice-text h3 { margin: 0 0 4px; font-size: 14px; font-weight: 600; color: var(--ink); }
+.notice-text p { margin: 0; color: var(--ink-2); line-height: 1.5; max-width: 72ch; }
+.notice-side { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; font-size: 12.5px; white-space: nowrap; }
+
+/* Descargas automáticas */
+.schedule-card { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--paper); padding: 16px 18px; margin-bottom: 18px; }
+.schedule-head { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; }
+.schedule-head h2 { margin: 0 0 4px; font-size: 15px; font-weight: 600; }
+.schedule-head p { margin: 0; }
+.schedule-days { list-style: none; display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 12px 0 0; padding: 0; color: var(--ink-2); }
+.schedule-days strong { color: var(--ink); font-weight: 600; margin-right: 4px; }
+.schedule-edit { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin-top: 14px; }
+.schedule-row { display: flex; align-items: center; gap: 14px; }
+.schedule-row input[type="number"] { width: 64px; margin-left: 6px; }
+.schedule-row select { margin-left: 6px; }
+.small { font-size: 12.5px; max-width: 72ch; margin: 0; }
+
+/* Descargas: one row per client and month, the SAT requests on demand */
+.row-end { text-align: right; }
+.row-end button + button { margin-left: 12px; }
+.sub-row > td { background: var(--wash); padding: 12px 18px 16px; }
+.requests { margin: 0 0 8px; background: var(--paper); }
+.requests th, .requests td { font-size: 13px; }
+
+/* Descargar meses dialog */
+.range-presets { display: flex; gap: 8px; flex-wrap: wrap; }
+.modal .period { display: flex; gap: 8px; }
+.modal .period select { flex: 1; }
+.error-text { color: var(--bad, #b42318); margin: 0; }
+
+/* Delete client */
+button.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
+button.danger:hover:not(:disabled) { filter: brightness(0.92); color: #fff; }
+button.danger-link { color: var(--bad); }
+button.danger-link:hover:not(:disabled) { background: var(--bad-bg); border-color: var(--bad); color: var(--bad); }
+.delete-list { margin: 0; padding-left: 18px; color: var(--ink-2); font-size: 14px; display: grid; gap: 4px; }
+
+/* Complementos issued in another month for this month's payments */
+tr.other-month td { background: color-mix(in srgb, var(--blue-tint) 40%, transparent); }
+
+/* ---------- Navigation: Clientes › client page ---------- */
+button.link.back { display: inline-block; margin-bottom: 10px; font-size: 13px; }
+.client-name { font-weight: 500; }
+table.client-list td { vertical-align: middle; }
+.client-meta { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.client-meta .badge { margin-right: 6px; }
+.empty p { margin: 0 0 14px; }
+.empty > div { margin-top: 14px; }
+.section-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 16px; flex-wrap: wrap; }
+.section-head .sub { margin: 0; max-width: 70ch; }
+.page-tabs { margin-bottom: 20px; }
+.modal textarea { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); resize: vertical; }
+.modal .tabs { align-self: flex-start; }
+
+/* ⋯ menu */
+.menu-wrap { position: relative; }
+.menu-wrap > button { min-width: 40px; font-weight: 700; letter-spacing: 1px; }
+.menu-backdrop { position: fixed; inset: 0; z-index: 9; }
+.menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 10; min-width: 230px; background: var(--paper);
+  border: 1px solid var(--line); border-radius: var(--r-md); padding: 6px; box-shadow: 0 10px 30px rgba(23, 33, 51, 0.12); display: grid; }
+.menu button { border: 0; background: none; text-align: left; padding: 8px 10px; border-radius: var(--r-sm); font-weight: 400; }
+.menu button:hover:not(:disabled) { background: var(--rail); }
+.menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 2px; }
+.menu .danger-text { color: var(--bad); }
+
+/* Month strip: the year at a glance; the dot says whether each month is downloaded. */
+.month-strip { display: flex; gap: 4px; align-items: stretch; flex-wrap: wrap; margin-bottom: 6px; }
+.month-strip select { margin-right: 6px; }
+.month-strip .month { display: flex; flex-direction: column; align-items: center; gap: 5px; min-width: 52px; padding: 7px 6px 8px;
+  border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--paper); font-weight: 500; color: var(--ink-2); }
+.month-strip .month:hover:not(:disabled) { border-color: var(--line-strong); background: var(--wash); }
+.month-strip .month.active { border-color: var(--blue); background: var(--blue-tint); color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
+.month-strip .month:disabled { opacity: 0.35; }
+.month-strip i, .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: transparent; border: 1.5px solid var(--line-strong); }
+.legend { display: flex; gap: 6px 14px; align-items: center; flex-wrap: wrap; margin: 0 0 22px; }
+.legend i { margin-right: -8px; }
+.state-listo i, .state-sin_cfdis i, i.state-listo { background: var(--ok); border-color: var(--ok); }
+.state-en_proceso i, i.state-en_proceso, .state-esperando_sat i { background: var(--blue); border-color: var(--blue); }
+.state-error i, i.state-error { background: var(--bad); border-color: var(--bad); }
+@media (prefers-reduced-motion: no-preference) {
+  .state-en_proceso i, .state-esperando_sat i { animation: pulse 1.4s ease-in-out infinite; }
+}
+@keyframes pulse { 50% { opacity: 0.35; } }
+
+.month-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-bottom: 14px;
+  padding-top: 18px; border-top: 1px solid var(--line); }
+.month-head h2 { font-family: var(--serif); font-weight: 500; font-size: 24px; margin: 0 0 4px; }
+.month-head .sub { margin: 0; }
+.month-head .actions { display: flex; gap: 8px; }
+
+/* Amount paid by a complemento de pago (its Total is always 0) */
+td.pago-amount { color: var(--ink-2); font-style: italic; }
+
+/* Exact dates: type dd/mm/aaaa or pick from the calendar */
+.date-range { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 520px) { .date-range { grid-template-columns: 1fr; } }
+.date-field { display: flex; flex-direction: column; gap: 6px; font-weight: 500; font-size: 13px; color: var(--ink-2); }
+.date-field > label { display: block; }
+.date-input { position: relative; display: flex; align-items: stretch; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--paper); }
+.date-input:focus-within { border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-tint); }
+.date-input.invalid { border-color: var(--bad); }
+.date-input input:not(.date-native) { flex: 1; min-width: 0; border: 0; background: none; padding: 8px 10px; font: inherit; font-weight: 400; font-variant-numeric: tabular-nums; outline: none; }
+.date-input button { border: 0; border-left: 1px solid var(--line); border-radius: 0 var(--r-sm) var(--r-sm) 0; background: var(--wash); padding: 0 10px; color: var(--ink-2); display: flex; align-items: center; }
+.date-input button:hover { color: var(--blue); }
+.date-native { position: absolute; right: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; border: 0; padding: 0; }
+.state-parcial i, i.state-parcial { background: linear-gradient(90deg, var(--warn) 50%, transparent 50%); border-color: var(--warn); }
+
+/* ---------- Impuestos: pago provisional ---------- */
+.view-tabs { margin-bottom: 16px; }
+.tax-profile { margin: 0 0 14px; }
+.card.tax-setup, .tax-setup { border: 1px solid var(--line); border-radius: var(--r-lg); padding: 20px 22px; display: grid; gap: 12px; max-width: 620px; background: var(--paper); }
+.tax-setup h3, .tax-h { font-family: var(--serif); font-weight: 500; font-size: 19px; margin: 22px 0 6px; }
+.tax-setup h3 { margin-top: 0; }
+.tax-setup label { display: flex; flex-direction: column; gap: 6px; font-weight: 500; font-size: 13px; color: var(--ink-2); }
+.warn-notice { background: var(--warn-bg); color: var(--warn); border-color: transparent; }
+.table-scroll { overflow-x: auto; }
+table.worksheet td, table.worksheet th { padding-top: 7px; padding-bottom: 7px; }
+table.worksheet td.sign { width: 18px; color: var(--muted); text-align: center; padding-right: 0; }
+table.worksheet .section-row th { background: var(--wash); font-family: var(--serif); font-size: 15px; font-weight: 500; color: var(--ink); text-align: left; }
+table.worksheet tr.strong td { font-weight: 600; border-top: 1px solid var(--line-strong); }
+table.worksheet .sel { background: var(--blue-tint); }
+table.worksheet th.sel { color: var(--blue); }
+table.tax-lines tr.excluded td { color: var(--muted); }
+table.tax-lines tr.excluded td.num { text-decoration: line-through; }
+.tax-note { min-width: 260px; }
+.tax-note input { width: 100%; margin-top: 4px; font: inherit; font-size: 12px; padding: 4px 6px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--paper); }

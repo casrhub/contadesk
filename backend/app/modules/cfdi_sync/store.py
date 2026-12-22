@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import io
+import logging
 import os
 import zipfile
 from pathlib import Path
 
-from sqlmodel import Session, select
+from sqlmodel import Session, col, delete, select
 
 from app.core.models import Client
 from app.db import utcnow
-from app.modules.cfdi_sync.models import Cfdi, CfdiStatusEvent, Direction, StatusSource
-from app.modules.cfdi_sync.parser import CfdiParseError, parse_cfdi, parse_metadata
+from app.modules.cfdi_sync.models import Cfdi, CfdiStatusEvent, Direction, PagoDocto, StatusSource
+from app.modules.cfdi_sync.parser import PARSER_VERSION, CfdiParseError, parse_cfdi, parse_metadata
+
+log = logging.getLogger(__name__)
 
 MAX_ZIP_MEMBER = 20 * 1024 * 1024  # guard against zip bombs
 
@@ -37,11 +40,23 @@ def _infer_direction(client: Client, fields: dict) -> Direction | None:
     return None
 
 
+def _replace_pagos(session: Session, cfdi: Cfdi, pagos: list[dict]) -> None:
+    """Rebuild the paid-invoice rows of one payment CFDI from its XML."""
+    if cfdi.id is None:
+        session.flush()
+    session.exec(delete(PagoDocto).where(col(PagoDocto.pago_cfdi_id) == cfdi.id))
+    for p in pagos:
+        if p["docto_uuid"]:
+            session.add(PagoDocto(client_id=cfdi.client_id, pago_cfdi_id=cfdi.id, **p))
+
+
+def _get(session: Session, client_id: int, uuid: str) -> Cfdi | None:
+    return session.exec(select(Cfdi).where(Cfdi.client_id == client_id, Cfdi.uuid == uuid)).first()
+
+
 def _upsert(session: Session, client_id: int, uuid: str, values: dict) -> bool:
     """Insert or update one Cfdi. Returns True if it was new."""
-    existing = session.exec(
-        select(Cfdi).where(Cfdi.client_id == client_id, Cfdi.uuid == uuid)
-    ).first()
+    existing = _get(session, client_id, uuid)
     if existing is None:
         session.add(Cfdi(client_id=client_id, uuid=uuid, **values))
         return True
@@ -86,10 +101,14 @@ def save_cfdi_xml(
     rel = xml_relpath(client.rfc, direction, fields["fecha"], fields["uuid"])
     _write_atomic(cfdi_dir / rel, xml)
     uuid = fields.pop("uuid")
+    pagos = fields.pop("pagos")
     values = {**fields, "direction": direction, "xml_path": rel.as_posix(), "source": source}
     if source == "manual":
         values["status_check_due"] = True  # imported files carry no status: ask SAT
-    return _upsert(session, client.id, uuid, values)
+    is_new = _upsert(session, client.id, uuid, values)
+    if pagos or not is_new:
+        _replace_pagos(session, _get(session, client.id, uuid), pagos)
+    return is_new
 
 
 def save_metadata(session: Session, client: Client, text: str, direction: Direction) -> tuple[int, int]:
@@ -113,3 +132,27 @@ def iter_zip(data: bytes, suffixes: tuple[str, ...]):
             if info.file_size > MAX_ZIP_MEMBER:
                 continue
             yield info.filename, zf.read(info)
+
+
+def reparse_outdated(session: Session, cfdi_dir: Path) -> int:
+    """Re-read stored XMLs parsed by an older parser so new columns get filled. Returns rows updated."""
+    rows = session.exec(
+        select(Cfdi).where(Cfdi.xml_path.is_not(None), Cfdi.parser_version < PARSER_VERSION)
+    ).all()
+    updated = 0
+    for c in rows:
+        try:
+            fields = parse_cfdi((cfdi_dir / c.xml_path).read_bytes())
+        except (OSError, CfdiParseError) as e:
+            log.warning("No se pudo releer %s: %s", c.xml_path, e)
+            c.parser_version = PARSER_VERSION  # don't retry on every start
+            continue
+        fields.pop("uuid")
+        pagos = fields.pop("pagos")
+        for k, v in fields.items():
+            if v is not None:
+                setattr(c, k, v)
+        _replace_pagos(session, c, pagos)
+        updated += 1
+    session.commit()
+    return updated

@@ -1,22 +1,19 @@
 import { useState } from "react";
 import { api } from "./api";
 import { defaultPeriod, useData } from "./components/ui";
-import Dashboard from "./pages/Dashboard";
-import Clients from "./pages/Clients";
-import Jobs from "./pages/Jobs";
-import Cfdis from "./pages/Cfdis";
-import Support from "./pages/Support";
+import ClientsHome from "./pages/ClientsHome";
+import ClientPage from "./pages/ClientPage";
+import Settings, { type SettingsTab } from "./pages/Settings";
+import Notices, { type Target } from "./pages/Notices";
 import BackendGate from "./components/BackendGate";
 import Brand from "./components/Brand";
 
-type Page = "resumen" | "clientes" | "descargas" | "cfdis" | "soporte";
+type Page = "clientes" | "avisos" | "configuracion";
 
 const NAV: { id: Page; label: string }[] = [
-  { id: "resumen", label: "Resumen del mes" },
   { id: "clientes", label: "Clientes" },
-  { id: "descargas", label: "Descargas SAT" },
-  { id: "cfdis", label: "CFDIs" },
-  { id: "soporte", label: "Soporte" },
+  { id: "avisos", label: "Avisos" },
+  { id: "configuracion", label: "Configuración" },
 ];
 
 export default function App() {
@@ -28,14 +25,27 @@ export default function App() {
 }
 
 function Shell() {
-  const [page, setPage] = useState<Page>("resumen");
+  const [page, setPage] = useState<Page>("clientes");
+  const [clientId, setClientId] = useState<number | null>(null); // open client page, inside Clientes
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("automaticas");
   const [period, setPeriod] = useState(defaultPeriod);
-  const [cfdiClient, setCfdiClient] = useState<number | null>(null);
   const health = useData(api.health, [], 15000);
+  const unread = useData(api.unread, [page], 15000);
 
-  const openCfdis = (clientId: number) => {
-    setCfdiClient(clientId);
-    setPage("cfdis");
+  const nav = (p: Page) => {
+    setPage(p);
+    if (p === "clientes") setClientId(null);
+  };
+  const openClient = (id: number) => {
+    setClientId(id);
+    setPage("clientes");
+  };
+  const goTo = (t: Target) => {
+    if (t.page === "cliente") openClient(t.clientId);
+    else if (t.page === "historial") {
+      setSettingsTab("historial");
+      setPage("configuracion");
+    } else nav("clientes");
   };
 
   return (
@@ -44,8 +54,13 @@ function Shell() {
         <Brand />
         <nav>
           {NAV.map((n) => (
-            <button key={n.id} className={page === n.id ? "active" : ""} onClick={() => setPage(n.id)}>
+            <button key={n.id} className={page === n.id ? "active" : ""} onClick={() => nav(n.id)}>
               {n.label}
+              {n.id === "avisos" && !!unread.data?.unread && (
+                <span className={`count ${unread.data.errors ? "bad" : ""}`} aria-label={`${unread.data.unread} sin leer`}>
+                  {unread.data.unread}
+                </span>
+              )}
             </button>
           ))}
         </nav>
@@ -62,11 +77,12 @@ function Shell() {
         </div>
       </aside>
       <main className="content">
-        {page === "resumen" && <Dashboard period={period} setPeriod={setPeriod} onOpenClient={openCfdis} />}
-        {page === "clientes" && <Clients onOpenClient={openCfdis} />}
-        {page === "descargas" && <Jobs />}
-        {page === "cfdis" && <Cfdis period={period} setPeriod={setPeriod} clientId={cfdiClient} setClientId={setCfdiClient} />}
-        {page === "soporte" && <Support />}
+        {page === "clientes" && (clientId == null
+          ? <ClientsHome period={period} setPeriod={setPeriod} onOpenClient={openClient} />
+          : <ClientPage key={clientId} clientId={clientId} period={period} setPeriod={setPeriod}
+              onBack={() => setClientId(null)} onDeleted={() => setClientId(null)} />)}
+        {page === "avisos" && <Notices onRead={unread.reload} goTo={goTo} />}
+        {page === "configuracion" && <Settings key={settingsTab} initial={settingsTab} />}
       </main>
     </div>
   );

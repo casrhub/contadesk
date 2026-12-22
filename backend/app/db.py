@@ -46,6 +46,7 @@ def init_db(engine: Engine) -> None:
     # Import models so they register on SQLModel.metadata.
     from app.core import models as _core  # noqa: F401
     from app.modules.cfdi_sync import models as _cfdi  # noqa: F401
+    from app.modules.impuestos import models as _impuestos  # noqa: F401
 
     SQLModel.metadata.create_all(engine)
     _add_missing_columns(engine)
