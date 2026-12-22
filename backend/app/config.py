@@ -6,6 +6,7 @@ CFDI_SAT_MODE      "real" talks to the SAT web service, "fake" generates sample 
 CFDI_VAULT_KEY     Fernet key for the e.firma vault; if unset, it is kept in the OS keychain
 CFDI_API_TOKEN     if set, every request must send it in the X-Api-Token header (set by the desktop shell)
 CFDI_HOST/PORT     bind address (default 127.0.0.1:8765, never expose this on the network)
+CFDI_PARENT_PID    the desktop app's process id; the backend exits when that process is gone
 CFDI_WORKER_INTERVAL  seconds between worker ticks (default 5)
 CFDI_STATUS_BATCH     CFDIs verified against SAT per batch (default 20)
 CFDI_STATUS_INTERVAL  seconds between periodic verification batches (default 60; urgent checks run at once)

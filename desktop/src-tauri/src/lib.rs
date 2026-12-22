@@ -78,6 +78,9 @@ fn spawn_backend(app: &tauri::App) -> Result<Backend, Box<dyn std::error::Error>
         .env("CFDI_PORT", port.to_string())
         .env("CFDI_API_TOKEN", &token)
         .env("CFDI_SAT_MODE", "real")
+        // The sidecar is a PyInstaller launcher; killing it on exit leaves the real backend running.
+        // The backend watches this pid and exits on its own when the app is gone.
+        .env("CFDI_PARENT_PID", std::process::id().to_string())
         .spawn()?;
 
     let console_log = log_dir.join("backend-console.log");

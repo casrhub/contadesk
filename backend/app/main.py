@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hmac
 import logging
+import os
 import time
 from contextlib import asynccontextmanager
 
@@ -14,6 +15,7 @@ from app.config import Settings, claim_data_dir, load_settings
 from app.context import AppContext
 from app.core import clients
 from app.core.desktop import open_path
+from app.core.parent_watch import watch_parent
 from app.core.vault import load_vault
 from app.db import init_db, make_engine
 from app.logging_setup import setup_logging
@@ -121,6 +123,7 @@ def run() -> None:
         VERSION, settings.host, settings.port, settings.sat_mode, settings.data_dir,
         "on" if settings.api_token else "off",
     )
+    watch_parent(os.environ.get("CFDI_PARENT_PID"))
     try:
         app = create_app(settings)
         log.info("startup: app ready")
